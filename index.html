@@ -282,6 +282,10 @@ details.backup[open] summary { margin-bottom: 8px; }
   .tile, .chip { transition: filter 0.08s; }
 }
 </style>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon_180.png">
+<link rel="icon" href="icon_192.png">
+<meta name="theme-color" content="#0B5C57">
 </head>
 <body>
 
@@ -331,6 +335,7 @@ details.backup[open] summary { margin-bottom: 8px; }
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="hMenu">
     <h2 id="hMenu">Caregiver menu</h2>
     <p class="val">Profile: <b id="whoName"></b></p>
+    <p class="val" id="offLine" role="status" hidden></p>
     <label class="lockrow"><input type="checkbox" id="chkLock"><span>Lock the board<small>This menu then needs a 3 second hold. Pictures, words and settings cannot be changed by tapping around.</small></span></label>
     <div class="menugrid">
       <button class="btn" type="button" id="btnEdit">Edit the board<small>Words, pictures, folders</small></button>
@@ -2865,6 +2870,33 @@ details.backup[open] summary { margin-bottom: 8px; }
     importJson(v);
   });
 
+  /* ---------- offline use ---------- */
+  /* Only the hosted website has a manifest link. The single-file copy and the claude.ai page skip all of this. */
+  function setupOffline() {
+    if (!document.querySelector('link[rel="manifest"]') || !('serviceWorker' in navigator) || !window.isSecureContext) return;
+    var line = $('offLine'), opened = Date.now(), reloaded = false, hadOne = !!navigator.serviceWorker.controller;
+    line.hidden = false;
+    function say(t) { line.textContent = 'Offline use: ' + t; }
+    say('getting ready');
+    if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function () {});
+    navigator.serviceWorker.addEventListener('message', function (e) {
+      var d = e.data || {};
+      if (d.type !== 'offline') return;
+      say(d.have >= d.all ? 'ready. Everything is saved on this device.' : d.done ? 'saved ' + d.have + ' of ' + d.all + ' files. It will finish next time there is internet.' : 'saving ' + d.have + ' of ' + d.all + ' files. Keep this open.');
+    });
+    /* A new version takes over right as the board opens, never in the middle of someone talking. */
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (hadOne && !reloaded && Date.now() - opened < 8000 && !state.sentence.length && !state.edit) { reloaded = true; location.reload(); }
+    });
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      if (reg.waiting && reg.active) reg.waiting.postMessage('go');
+      return navigator.serviceWorker.ready;
+    }).then(function (reg) {
+      reg.active.postMessage('fill');
+      window.addEventListener('online', function () { if (reg.active) reg.active.postMessage('fill'); });
+    }).catch(function () { say('could not be set up in this browser.'); });
+  }
+
   /* ---------- tutorial videos ---------- */
   var VIDS = [['lock', 'Lock the board'], ['categories', 'Hide or show categories'], ['photos', 'Add your own photo'], ['grid', 'Change the number and size of buttons'], ['ai', 'Set up a board with AI']];
   $('btnHelp').addEventListener('click', function () {
@@ -2892,6 +2924,7 @@ details.backup[open] summary { margin-bottom: 8px; }
   renderSentence();
   if (firstRun) { openProfiles(); $('profMsg').textContent = 'Starting with the Child board. Pick another below, or close this to begin.'; }
   loadPack(packId());
+  setupOffline();
   if (hasSpeech) {
     loadVoices();
     if ('onvoiceschanged' in window.speechSynthesis) window.speechSynthesis.onvoiceschanged = loadVoices;
